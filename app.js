@@ -387,8 +387,7 @@ function divePanel(index) {
   close.addEventListener("click", () => {
     dive.open = false;
     saveState();
-    render();
-    focusKey(`cell-${index}`);
+    closeDivePanel(index);
   });
 
   menu.append(copy, close);
@@ -529,18 +528,53 @@ function checkAllFilled() {
   if (!state.unlocked && isAllFilled()) unlock();
 }
 
+// 潜る・閉じるときは、押したマスと、その深掘り欄だけを入れ替える
+// （前は画面ぜんぶを作り直していたので、再読み込みしたように見えて、頭へ飛んでいた）
 function toggleDive(index) {
   if (!state.unlocked || state.cells[index].trim() === "") return;
   const dive = state.dives[index];
   dive.open = !dive.open;
   if (!dive.rows.length) dive.rows = [""];
   saveState();
-  render();
   if (dive.open) {
-    focusRow(index, dive.rows.length - 1);
+    openDivePanel(index);
   } else {
-    focusKey(`cell-${index}`);
+    closeDivePanel(index);
   }
+}
+
+function openDivePanel(index) {
+  replaceEntryCell(index);
+  document.getElementById(`dive-${index}`)?.remove();
+  const panel = divePanel(index);
+  // スマホでは上から順に並ぶので、マスの順番どおりの場所に差し込む
+  const after = [...diveField.children].find((el) => Number(el.id.replace("dive-", "")) > index) ?? null;
+  diveField.insertBefore(panel, after);
+  diveLead.hidden = false;
+  fitAll(panel);
+
+  // 潜った先（いちばん下の行）へ移る
+  const rows = panel.querySelectorAll(".row-input");
+  const target = rows[rows.length - 1];
+  target?.focus({ preventScroll: true });
+  const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  panel.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "start" });
+}
+
+function closeDivePanel(index, { focusCell = true } = {}) {
+  document.getElementById(`dive-${index}`)?.remove();
+  diveLead.hidden = diveField.children.length === 0;
+  replaceEntryCell(index);
+  if (focusCell) focusKey(`cell-${index}`);
+}
+
+// 9マスのうち1つを、いまの状態で作り直す（ほかのマスにはさわらない）
+function replaceEntryCell(index) {
+  const current = entryGrid.children[index];
+  if (!current) return;
+  const next = entryCell(index);
+  current.replaceWith(next);
+  fitAll(next);
 }
 
 // 行の足し引きは、その行だけを差し込む・抜く（欄ぜんぶを作り直さない）

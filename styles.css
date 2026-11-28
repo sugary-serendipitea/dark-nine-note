@@ -409,6 +409,7 @@ textarea:focus-visible {
 
 .dive-panel {
   min-width: 0;
+  scroll-margin-top: 16px; /* 潜ったとき、画面の上ぴったりではなく少し余白をあけて止める */
   padding: 14px;
   border: 1px solid rgba(232, 222, 200, 0.16);
   border-radius: 14px;
