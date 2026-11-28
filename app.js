@@ -163,11 +163,19 @@ function render() {
   renderDives();
 }
 
+// 画面の幅が変わったら、折り返しに合わせて入力欄の高さを合わせ直す
+let fitFrame = 0;
+window.addEventListener("resize", () => {
+  cancelAnimationFrame(fitFrame);
+  fitFrame = requestAnimationFrame(() => fitAll());
+});
+
 function renderEntry() {
   entryGrid.replaceChildren();
   state.cells.forEach((_, index) => {
     entryGrid.append(entryCell(index));
   });
+  fitAll(entryGrid);
   renderEntryFoot();
 }
 
@@ -188,8 +196,23 @@ function refreshEntryCell(index) {
   const isButton = current.matches(".cell-word");
   const shouldBeButton = state.unlocked && state.cells[index].trim() !== "";
   if (isButton !== shouldBeButton || isButton) {
-    current.replaceWith(entryCell(index));
+    const next = entryCell(index);
+    current.replaceWith(next);
+    fitAll(next);
   }
+}
+
+// 潜った先で言葉を直しているとき：上の9マスは作り直さず、文字だけ差し替える
+// （作り直すと画面の高さが揺れて、スマホでは入力中の場所がずれやすい）
+function updateEntryWord(index) {
+  const current = entryGrid.children[index];
+  const shouldBeButton = state.unlocked && state.cells[index].trim() !== "";
+  const label = current?.querySelector(".cell-word-text");
+  if (current?.matches(".cell-word") && shouldBeButton && label) {
+    label.textContent = state.cells[index];
+    return;
+  }
+  refreshEntryCell(index);
 }
 
 function refreshEntryCells() {
@@ -203,6 +226,7 @@ function cellTextarea(index) {
 
   const textarea = document.createElement("textarea");
   textarea.rows = 2;
+  textarea.className = "autosize";
   textarea.spellcheck = false;
   textarea.value = state.cells[index];
   textarea.dataset.key = `cell-${index}`;
@@ -212,11 +236,8 @@ function cellTextarea(index) {
 
   textarea.addEventListener("input", (event) => {
     // 9マスは1つの言葉の場所なので、貼り付けなどで入った改行は空白にする
-    if (!event.isComposing && /[\r\n]/.test(textarea.value)) {
-      const caret = textarea.selectionStart;
-      textarea.value = textarea.value.replace(/\r?\n/g, " ");
-      textarea.setSelectionRange(caret, caret);
-    }
+    flattenNewlines(textarea, event);
+    fitHeight(textarea);
     state.cells[index] = textarea.value;
     saveState();
     if (!event.isComposing) checkAllFilled();
@@ -287,6 +308,7 @@ function renderDives() {
   openIndices.forEach((index) => {
     diveField.append(divePanel(index));
   });
+  fitAll(diveField);
 }
 
 function divePanel(index) {
@@ -301,27 +323,31 @@ function divePanel(index) {
   const header = document.createElement("div");
   header.className = "dive-header";
 
-  const word = document.createElement("input");
-  word.type = "text";
-  word.className = "dive-word";
+  // 長い言葉も全文見えるように、折り返して高さが伸びる欄にする（改行は入れない）
+  const word = document.createElement("textarea");
+  word.rows = 1;
+  word.className = "dive-word autosize";
   word.value = state.cells[index];
   word.placeholder = "（言葉が空です）";
   word.spellcheck = false;
   word.dataset.key = `word-${index}`;
   word.setAttribute("aria-label", `${POSITION_LABELS[index]}のマスの言葉`);
   word.maxLength = MAX_TEXT_LENGTH;
-  word.addEventListener("input", () => {
+  word.addEventListener("input", (event) => {
+    flattenNewlines(word, event);
+    fitHeight(word);
     state.cells[index] = word.value;
     saveState();
-    refreshEntryCell(index);
+    updateEntryWord(index);
     // 読み上げ用の行の名前も、新しい言葉に合わせる
     panel.querySelectorAll(".row-input").forEach((input, rowIndex) => {
       input.setAttribute("aria-label", `${word.value || POSITION_LABELS[index]}の${rowIndex + 1}行目`);
     });
   });
   word.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault(); // Shift＋Enterでも改行は入れない
     if (!isPlainEnter(event)) return;
-    event.preventDefault();
     focusRow(index, 0);
   });
 
@@ -373,8 +399,8 @@ function divePanel(index) {
 
   const rows = document.createElement("div");
   rows.className = "dive-rows";
-  dive.rows.forEach((value, rowIndex) => {
-    rows.append(diveRow(index, rowIndex, value));
+  dive.rows.forEach((value) => {
+    rows.append(diveRow(index, value));
   });
 
   const foot = document.createElement("div");
@@ -410,35 +436,59 @@ function divePanel(index) {
 
   foot.append(add, remove);
   panel.append(header, rows, foot);
+  renumberRows(index, panel);
   return panel;
 }
 
-function diveRow(index, rowIndex, value) {
+// 行の番号・読み上げ名・行数・「＋」「−」の出し入れを、いまの行に合わせる
+function renumberRows(index, panel = document.getElementById(`dive-${index}`)) {
+  if (!panel) return;
+  const total = state.dives[index].rows.length;
+  const name = state.cells[index] || POSITION_LABELS[index];
+  panel.querySelectorAll(".dive-row").forEach((row, rowIndex) => {
+    row.querySelector(".row-number").textContent = String(rowIndex + 1).padStart(2, "0");
+    const input = row.querySelector(".row-input");
+    input.dataset.key = `row-${index}-${rowIndex}`;
+    input.setAttribute("aria-label", `${name}の${rowIndex + 1}行目`);
+  });
+  panel.querySelector(".dive-count").textContent = `${total}/${MAX_ROWS}`;
+  panel.querySelector(".dive-add").hidden = total >= MAX_ROWS;
+  panel.querySelector(".dive-remove").hidden = total <= 1;
+}
+
+function diveRow(index, value) {
   const row = document.createElement("div");
   row.className = "dive-row";
 
   const number = document.createElement("span");
   number.className = "row-number";
   number.setAttribute("aria-hidden", "true");
-  number.textContent = String(rowIndex + 1).padStart(2, "0");
 
-  const input = document.createElement("input");
-  input.type = "text";
-  input.className = "row-input";
+  // 長い文も全文見えるように、折り返して高さが伸びる欄にする（改行は入れない）
+  const input = document.createElement("textarea");
+  input.rows = 1;
+  input.className = "row-input autosize";
   input.value = value;
   input.maxLength = MAX_TEXT_LENGTH;
   input.spellcheck = false;
-  input.dataset.key = `row-${index}-${rowIndex}`;
-  input.setAttribute("aria-label", `${state.cells[index] || POSITION_LABELS[index]}の${rowIndex + 1}行目`);
 
-  input.addEventListener("input", () => {
+  // 行を足したり消したりすると順番が変わるので、そのつど今の位置を数える
+  const currentRow = () => Array.prototype.indexOf.call(row.parentElement?.children ?? [], row);
+
+  input.addEventListener("input", (event) => {
+    flattenNewlines(input, event);
+    fitHeight(input);
+    const rowIndex = currentRow();
+    if (rowIndex < 0) return;
     state.dives[index].rows[rowIndex] = input.value;
     saveState();
   });
 
   input.addEventListener("keydown", (event) => {
-    if (isPlainEnter(event)) {
-      event.preventDefault();
+    const rowIndex = currentRow();
+    if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) {
+      event.preventDefault(); // Shift＋Enterでも改行は入れない
+      if (!isPlainEnter(event)) return;
       if (input.value.trim() === "") return;
       if (state.dives[index].rows.length >= MAX_ROWS) {
         statusText.textContent = `ひとつのマスに書けるのは${MAX_ROWS}行までです。`;
@@ -493,12 +543,23 @@ function toggleDive(index) {
   }
 }
 
+// 行の足し引きは、その行だけを差し込む・抜く（欄ぜんぶを作り直さない）
+// ぜんぶ作り直すと、スマホでは入力中の欄が一瞬消えて、画面が上へ飛びやすい
 function addRow(index, afterRow) {
   const rows = state.dives[index].rows;
   if (rows.length >= MAX_ROWS) return;
   rows.splice(afterRow + 1, 0, "");
   saveState();
-  renderDives();
+  const container = document.querySelector(`#dive-${index} .dive-rows`);
+  if (container) {
+    const newRow = diveRow(index, "");
+    const before = container.children[afterRow + 1] ?? null;
+    container.insertBefore(newRow, before);
+    renumberRows(index);
+    fitAll(newRow);
+  } else {
+    renderDives();
+  }
   focusRow(index, afterRow + 1);
   statusText.textContent = "";
 }
@@ -507,9 +568,23 @@ function removeRow(index, rowIndex) {
   const rows = state.dives[index].rows;
   rows.splice(rowIndex, 1);
   saveState();
-  renderDives();
+  const container = document.querySelector(`#dive-${index} .dive-rows`);
+  const target = container?.children[rowIndex];
+  if (target) {
+    // 先に次の行へカーソルを移してから消す（キーボードを閉じさせない）
+    const nextFocus = container.children[rowIndex === 0 ? 1 : rowIndex - 1]?.querySelector(".row-input");
+    nextFocus?.focus();
+    target.remove();
+    renumberRows(index);
+    if (nextFocus) {
+      const end = nextFocus.value.length;
+      nextFocus.setSelectionRange(end, end);
+    }
+  } else {
+    renderDives();
+    focusRow(index, Math.max(rowIndex - 1, 0), true);
+  }
   refreshEntryCell(index);
-  focusRow(index, Math.max(rowIndex - 1, 0), true);
   statusText.textContent = "";
 }
 
@@ -531,6 +606,30 @@ function showSparkles() {
 function isPlainEnter(event) {
   return event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.altKey &&
     !event.metaKey && !event.isComposing && event.keyCode !== 229;
+}
+
+// 貼り付けなどで入った改行は空白にする（入力中の変換は待つ）
+function flattenNewlines(field, event) {
+  if (event.isComposing || !/[\r\n]/.test(field.value)) return;
+  const caret = field.selectionStart;
+  field.value = field.value.replace(/\r?\n/g, " ");
+  field.setSelectionRange(caret, caret);
+}
+
+// 中の文字がぜんぶ見える高さにする
+function fitHeight(field) {
+  if (!field.isConnected) return;
+  // 測るあいだに一瞬だけ高さが縮むので、画面の位置がずれたら元に戻す
+  const scrollY = window.scrollY;
+  field.style.height = "auto";
+  const border = field.offsetHeight - field.clientHeight;
+  field.style.height = `${field.scrollHeight + border}px`;
+  if (window.scrollY !== scrollY) window.scrollTo(window.scrollX, scrollY);
+}
+
+function fitAll(root = document) {
+  if (root.matches?.(".autosize")) fitHeight(root);
+  root.querySelectorAll?.(".autosize").forEach(fitHeight);
 }
 
 function isAllFilled() {
