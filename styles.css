@@ -662,6 +662,44 @@ textarea:focus-visible {
 .site-footer a:hover {
   color: var(--ink);
 }
+/* ---------- ご利用について（たたんで置く） ---------- */
+
+.terms {
+  max-width: 520px;
+  margin: 10px auto 0;
+  text-align: left;
+}
+
+.terms summary {
+  cursor: pointer;
+  text-align: center;
+  list-style: none;
+  text-decoration: underline;
+  text-decoration-color: rgba(185, 170, 148, 0.4);
+  text-underline-offset: 3px;
+}
+
+.terms summary::-webkit-details-marker {
+  display: none;
+}
+
+.terms[open] summary {
+  margin-bottom: 8px;
+}
+
+.site-footer .terms p {
+  margin: 0 0 6px;
+}
+
+.terms ul {
+  margin: 2px 0 8px;
+  padding-left: 1.3em;
+}
+
+.site-footer .terms .terms-h {
+  font-weight: 700;
+  margin: 8px 0 2px;
+}
 
 @media (prefers-reduced-motion: reduce) {
   button {
